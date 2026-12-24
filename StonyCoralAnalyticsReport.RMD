@@ -1,0 +1,583 @@
+---
+title: "Predicting the Summed Living Tissue Area of Stony Coral Species in the Dry Tortugas"
+author: "A. Grace McVay, Analyst"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r global-options, include = FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(tidymodels)
+library(kableExtra)
+library(patchwork)
+library(yardstick)
+library(lubridate)
+```
+
+## Statement of Purpose
+
+Utilizing data from the Florida Fish & Wildlife Conservation Commission's research on the Dry Tortugas Coral Reef Evaluation Monitoring Project (CREMP), we aim to predict the ***summed living tissue area of stony coral species in squared centimeters*** for any given stony coral in the Dry Tortugas. Data ranges from 2011 to 2024 and is composed of a plethora of species in a multiplicity of reef locations. There are 26,716 data entries, so we have a large data set to work with, which is promising for reasonably accurate results. We will be honing in on the scientific name of stony coral species, diameter (cm), height (cm), location, sample year, and possibly site ID to determining our target variable. Data for this project was collected amongst 40 reef habitats in 5 out of the Environmental Protection Agency's 9 Water Quality Segments in the Florida Keys Marine Sanctuary. The project, funded through a grant from the National Park Service, was managed by the Corals Research Program and the Fish & Wildlife Research Institute.
+
+## Introduction
+
+Upon an in depth analysis of possible factors which may affect the summed living tissue area of stony coral species, we have found that diameter, the site at which data was recorded, the scientific name of the particular species, height, the year in which the sample was taken, and the month in which the sample was taken appear to be promising predictors for living tissue area. Diameter and height have some sort of polynomial relationship with tissue area, most likely a quadratic relationship. Species tells much about the coral's tendency to grow over a large area or remain relatively minuscule, per the essence of species variance itself. The times samples were taken offers insight into the effects weather as well as change in the ecosystem's ability to facilitate growth over the years. The site location will account primarily for the different ecosystems among different areas in the Dry Tortugas.
+
+## Exploratory Data Analysis
+
+***Data Importation & Variable Mutation***
+
+-   Data was imported from the referenced website from a file named Project_DTCREMP_SCOR_RawData_2024.csv and manipulated for use in this analysis. The date variable in the data set was utilized to create a month variable to represent the month in which each sample was taken.
+
+-   Scientific names of stony coral present at the sanctuaries in the Dry Tortugas are grouped into categories based on their range of median living tissue area. In the category for median living tissue areas exceeding 5,000 square centimeters is Orbicella annularis. In the category for median living tissue areas between 2,000 and 4,000 square centimeters is Acropora palmata. In the category for median living tissue areas between 800 and 5,000 square centimeters are Acropora cervicornis, Acropora prolifera, Colpophyllia natans, Mycetophyllia ferox, Orbicella annularis complex, Orbicella faveolata, and Orbicella franksi. In the category for median living tissue areas between 450 and 700 square centimeters are Diploria labyrinthiformis, Montastraea cavernosa, and Solenastrea bournoni. In the category for median living tissue areas between 250 and 449 square centimeters are Agaricia lamarcki, Colangia immersa, Mycetophyllia aliciae, Pseudodiploria clivosa, and Pseudodiploria strigosa. In the category for median living tissue areas between 150 and 249 square centimeters are Dichocoenia stokesii, Eusmilia fastigiata, Helioseris cucullata, Isophyllia sinuosa, Meandrina meandrites, Mycetophyllia danaana, Mycetophyllia lamarckiana, Oculina diffusa, and Oculina robusta. In the category for median living tissue areas between 100 and 149 square centimeters are Stephanocoenia intersepta, Porites porites, Madracis aurentenra, Madracis decactis, Madracis pharensis, and Mussa angulosa. In the category for median living tissue areas up to 99 square centimeters are Undaria agaricites complex, Siderastrea siderea, Siderastrea radians, Scolymia sp., Scolymia lacera, Scolymia cubensis, Agaricia fragilis, Manicina areolata, Phyllangia americana, and Porites astreoides.
+
+-   Similairly, the site names are grouped into three categories based on their range of median living tissue area. In the category for median living tissue areas less than 151 square centimeters are Loggerhead Patch, Davis Rock, Mayer's Peak, Palmata Patch, Temptation Rock, The Maze, and White Shoal. In the category for median living tissue areas between 151 and 250 square centimeters are Texas Rock, Bird Key Reef, Black Coral Rock, and Palmata Patch. In the category for median living tissue areas greater than 350 square centimeters is Prolifera Patch.
+
+-   Finally, months were grouped into two categories. In the category with higher living tissue areas are October and August. In the category with lower living tissue areas are May, July, June, September, and November. In no other months were samples taken for this study.
+
+```{r, include = FALSE}
+#Import Data
+reef_info = read_csv("Project_DTCREMP_SCOR_RawData_2024.csv")
+
+#Mutate Variables 
+       #turn date into month onlydata:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAaCAYAAADFTB7LAAAAfUlEQVR4Xu2OOwqAUAwEA/rwc/97WFh6BbGxFS8giAdQootdypcUCjuwZSYjQsjPOGrRsxG92rzhFg7rDWNJolslumcOt3BYbxhzeh+smcMtHNYbBgO9MNALA70w0AsDvTDQy+cDx1J0cg4O6w1jeOR9IdplDrdwWC8hX+UGMSxfsaujL1cAAAAASUVORK5CYII=
+reef_info <- reef_info %>% 
+  mutate(MonthName = as.character(lubridate::month(lubridate::mdy(SampleDate), label = TRUE, abbr = FALSE)))
+
+#Goup scientific names by median LTA_cm2 (SpeciesGroupMedian) 
+reef_info <- reef_info %>%
+  mutate(SpeciesGroupMedian = case_when(
+    SciName %in% c("Acropora cervicornis", "Acropora prolifera",
+    "Colpophyllia natans", "Mycetophyllia ferox", "Orbicella annularis complex",
+    "Orbicella faveolata", "Orbicella franksi") ~ "800-5000",
+    SciName %in% c("Diploria labyrinthiformis", "Montastraea cavernosa", "Solenastrea bournoni") ~ "450-700",
+    SciName %in% c("Agaricia lamarcki", "Colangia immersa", "Mycetophyllia aliciae", "Pseudodiploria clivosa", 
+     "Pseudodiploria strigosa") ~ "250-449",
+    SciName %in% c("Dichocoenia stokesii", "Eusmilia fastigiata", "Helioseris cucullata", "Isophyllia sinuosa", 
+     "Meandrina meandrites", "Mycetophyllia danaana", "Mycetophyllia lamarckiana", "Oculina diffusa", 
+     "Oculina robusta") ~ "150-249",
+    SciName %in% c("Stephanocoenia intersepta", "Porites porites", "Madracis aurentenra", "Madracis decactis", 
+     "Madracis pharensis", "Mussa angulosa") ~ "100-149",
+    SciName %in% c("Undaria agaricites complex", "Siderastrea siderea", "Siderastrea radians", 
+     "Scolymia sp.", "Scolymia lacera", "Scolymia cubensis", "Agaricia fragilis", 
+     "Manicina areolata", "Phyllangia americana", "Porites astreoides") ~ "0-99",
+    SciName %in% c("Acropora palmata") ~ "2000-4000",
+    SciName %in% c("Orbicella annularis") ~ "over 5k"))
+
+#Group Site Name by median LTA_cm2 (SiteNameGroupMedian)
+reef_info <- reef_info %>%
+  mutate(SiteNameGroupMedian = case_when(
+    SiteName %in% c("Loggerhead Patch", "Davis Rock", "Mayer's Peak", 
+      "Palmata Patch", "Temptation Rock", "The Maze", "White Shoal") ~ "0-150",
+    SiteName %in% c("Texas Rock", "Bird Key Reef", "Black Coral Rock", "Palmata Patch") ~ "151-250",
+    SiteName %in% c("Prolifera Patch") ~ "over 350",))
+
+#Group Month Name by median LTA_cm2 (MonthNameGroupMedian)
+reef_info <- reef_info %>%
+  mutate(MonthNameGroupMedian = case_when(
+    MonthName %in% c("May", "July", "September", "June", "November") ~ "LowerLTA",
+    MonthName %in% c("October", "August") ~ "highLTA"))
+
+reef_info %>%
+  head()
+
+```
+
+```{r}
+#Strip Empty Data 
+reef_info = reef_info %>% 
+  filter(!is.na(TissueIsolates)) %>% 
+  filter(!is.na(SpeciesGroupMedian))
+
+#Split Data 
+set.seed(1234)
+reef_info_split = initial_split(reef_info)
+reef_info_train = training(reef_info_split)
+reef_info_test = testing(reef_info_split)
+reef_folds = vfold_cv(reef_info_train)
+
+```
+
+***Exploration of Correlation Between LTA (cm2) and Diameter (cm)***
+
+-   The diameter of stony coral species may have notable correlation with the summed living tissue area of stony coral species. Coral with diameters ranging from 1 to 8 centimeters have mean summed living tissue area less than 100 square centimeters. Coral with diameters ranging from 9 to 18 centimeters have mean summed living tissue areas between 102 and 317 square centimeters. Coral with diameters above 25 centimeters have mean summed living tissue area over 1,000 square centimeters. Maximum living tissue area for stony coral with diameters below 15 centimeters are less than 1,000 square centimeters in area, while ones with diameter between 15 and 42 centimeters have maximum summed tissue areas ranging from 1,000 to 7,500 square centimeters. Coral with diameters above 42 centimeters have a maximum living tissue area of approximately 181,596 square centimeters. Groups for the analysis are split into 10 equally sized buckets.
+-   Per the graph, the relationship between diameter and tissue area looks like it is of a higher degree such as second, third, or fourth (possibly). It must be noted also, that due to the various species, the relationship may be linear in a way which depends on the site.
+
+```{r}
+#LTA_cm2 vs Diameter_cm
+ggplot(reef_info_train, aes(x= Diameter_cm, y= LTA_cm2))+
+  geom_point()+
+  labs(title = "Living Tissue Area (cm2) vs Diameter (cm)",
+       x = "Diameter (cm)",
+       y = "Living Tissue Area (cm2)")+
+  theme_bw()
+
+#Summary Statistics
+reef_buckets <- reef_info_train %>%
+  mutate(
+    Diam_Bucket = cut_number(Diameter_cm, n = 10) ) %>%
+  group_by(Diam_Bucket) %>%
+  summarize(
+    median_LTA = median(LTA_cm2, na.rm = TRUE),
+    max_LTA    = max(LTA_cm2, na.rm = TRUE),
+    sd_LTA     = sd(LTA_cm2, na.rm = TRUE),
+    sample_sz  = n()) 
+
+reef_buckets %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+***Exploration of Correlation Between LTA (cm2) and Site Name***
+
+-   The summed living tissue area of stony coral species appears to have a notable correlation with the site at which it resides. The mean living tissue area among stony coral at Prolifera Patch is 5,339 square centimeters and the maximum living tissue area there is 104,911 square centimeters. On the opposite end of the spectrum, we have Loggerhead Patch with a mean area of 319 square centimeters and a maximum area of only 5,010 square centimeters.
+
+```{r, fig.height = 10, fig.width = 20}
+#LTA (cm2) vs Site Name (With Outliers Stripped for Ease of Interpretability) separated by species group median LTA
+ggplot(reef_info_train, aes(x= LTA_cm2, y= SiteName)) +
+  geom_boxplot(outlier.shape = NA) + 
+  coord_cartesian(xlim = c(0, 16000)) +
+  labs(title = "Living Tissue Area (cm2) vs Site Name (With Outliers Stripped for Ease of Interpretability)",
+       x = "Living Tissue Area (cm2)",
+       y = "Name of Site") +
+  theme_bw()
+```
+
+***Exploration of Correlation Between LTA (cm2) and Scientific Name***
+
+-   It would appear that there is strong correlation between species and summed living tissue area of stony coral species in squared centimeters. Some species have notably low living tissue areas, while some have drastically high ones. For example, Orbicella Annularis has the highest mean living tissue area of 11,444 square centimeters, followed up by Orbicella Faveolata with 7,859 square centimeters. On the opposite end of the spectrum, we have Siderastrea Radians as well as Scolymia Cubensis with mean living tissue areas of 33 square centimeters.
+
+```{r, fig.height = 10, fig.width = 20}
+ggplot(reef_info_train, aes(x= LTA_cm2, y= SciName)) +
+  geom_boxplot(outlier.shape = NA) + 
+  coord_cartesian(xlim = c(0, 37500)) +
+  labs(title = "Living Tissue Area (cm2) vs Scientific Name of Species (With Outliers Stripped for Ease of Interpretability)",
+       x = "Living Tissue Area (cm2)",
+       y = "Scientific Name of Species") +
+  theme_bw()
+```
+
+```{r, include = FALSE}
+#Summary Statistics
+reef_summary <- reef_info_train %>%
+  group_by(SciName) %>%
+  summarize(
+    median_LTA = median(LTA_cm2, na.rm = TRUE),
+    mean_LTA = mean(LTA_cm2, na.rm = TRUE),
+    max_LTA    = max(LTA_cm2, na.rm = TRUE),
+    count      = n())
+reef_summary %>% 
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+```{r, include = FALSE}
+#Winners 
+top_species <- reef_summary %>%
+  slice_max(order_by = mean_LTA, n = 5) 
+top_species %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+```{r, include = FALSE}
+#Losers
+bottom_species <- reef_summary %>%
+  slice_min(order_by = mean_LTA, n = 5)
+bottom_species %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+***Exploration of Correlation Between LTA (cm2) and Height (cm)***
+
+-   The relationship between the height of a stony coral in centimeters and the summed living tissue area of stony coral species in squared centimeters seems to be positive and noticeable. The graph makes visible what is likely a quadratic relationship between the two variables.It may, however, also be of a higher degree than 2.
+-   Coral with heights ranging from 1 to 3 centimeters have median summed living tissue areas ranging from 65 to 116 square centimeters. In contrast, coral with heights ranging from 6 to 12 centimeters have a mean summed living tissue area of 508 square centimeters. Groups for this analysis were split into 10 categories with an equal number of data points per category.
+
+```{r}
+#LTA_cm2 vs Height_cm
+ggplot(reef_info_train, aes(x= Height_cm, y= LTA_cm2))+
+  geom_point()+
+  labs(title = "Living Tissue Area (cm2) vs Height (cm)",
+       x = "Height (cm)",
+       y = "Living Tissue Area (cm2)")+
+  theme_bw()
+
+#Summary Statistics
+reef_buckets <- reef_info_train %>%
+  mutate(
+    Height_Bucket = cut_number(Height_cm, n = 5) ) %>%
+  group_by(Height_Bucket) %>%
+  summarize(
+    median_LTA = median(LTA_cm2, na.rm = TRUE),
+    mean_LTA = mean(LTA_cm2, na.rm = TRUE),
+    max_LTA    = max(LTA_cm2, na.rm = TRUE),
+    sd_LTA     = sd(LTA_cm2, na.rm = TRUE),
+    sample_sz  = n())
+reef_buckets %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+***Exploration of Correlation Between LTA (cm2) and Sample Year***
+
+-   Delving into possible correlation between the year in which the observations for summed living tissue area of stony coral species were taken does, in fact, hold valuable information. Our summary statistics show us that samples taken between 2023 and 2024 have mean areas between 563 and 729 square centimeters, while samples taken in 2014 have a mean area of 1,397 square centimeters. While year may be used either as a categorical or numeric predictor, we will be using it as a numeric predictor in order to better the model for future data.
+
+```{r, include = FALSE}
+#LTA_cm2 vs SampleYear NUMERICALLY
+ggplot(reef_info_train, aes(x= (SampleYear - 2000), y= LTA_cm2))+
+  geom_point()+
+  labs(title = "Living Tissue Area (cm2) vs Sample Year",
+       x = "Sample Year",
+       y = "Living Tissue Area (cm2)")+
+  theme_bw()
+```
+
+```{r}
+#Summary Statistics
+reef_summary <- reef_info_train %>%
+  group_by(SampleYear) %>%
+  summarize(
+    median_LTA = median(LTA_cm2, na.rm = TRUE),
+    mean_LTA = mean(LTA_cm2, na.rm = TRUE),
+    max_LTA    = max(LTA_cm2, na.rm = TRUE),
+    count      = n())
+reef_summary %>% 
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+***Exploration of Correlation Between LTA (cm2) and Sample Month***
+
+-   Looking further into the correlation between the month in which the sample of stony coral species was taken, we find that there is a notable connection between sample month and stony coral living tissue area. Samples taken during the month of June have a mean summed living tissue area of stony coral species of 1,153 square centimeters while samples taken in November have a mean of only 465 square centimeters. The mean for September is 1,060 square centimeters.
+
+```{r, include = FALSE}
+#LTA_cm2 vs Month Sample was Taken 
+ggplot(reef_info_train, aes(x= MonthName, y= LTA_cm2))+
+  geom_boxplot()+
+  labs(title = "Living Tissue Area (cm2) vs Month Sample was Taken",
+       x = "Month Sample was Taken",
+       y = "Living Tissue Area (cm2)")+
+  theme_bw()
+```
+
+```{r}
+#Summary Statistics
+reef_summary <- reef_info_train %>%
+  group_by(MonthName) %>%
+  summarize(
+    mean_LTA   = mean(LTA_cm2, na.rm = TRUE),
+    median_LTA = median(LTA_cm2, na.rm = TRUE),
+    max_LTA    = max(LTA_cm2, na.rm = TRUE),
+    count      = n())
+
+
+reef_summary %>% 
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+## Model Construction
+
+
+***Model 1***
+
+```{r, echo = TRUE}
+#Model_1 - Multiple Linear Regression
+Model_1_spec = linear_reg() %>%
+  set_engine("lm")
+Model_1_rec = recipe(LTA_cm2 ~ MonthName + SampleYear + 
+  Height_cm + SciName + SiteName + Diameter_cm, 
+  data = reef_info_train) %>% 
+  step_dummy(MonthName)
+main_wf = workflow() %>%
+  add_model(Model_1_spec) %>%
+  add_recipe(Model_1_rec)
+Model_1 = main_wf %>%
+  fit(reef_info_train)
+```
+
+```{r}
+Model_1 %>% 
+  tidy() %>%
+  select(term, estimate, p.value) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+Model_1_results2 = main_wf %>%
+  fit_resamples(reef_folds)
+```
+
+
+***Model 2***
+
+```{r, echo = TRUE}
+#Model 2 - Multiple Linear Regression with grouped Categories 
+Model_2_spec = linear_reg() %>%
+  set_engine("lm")
+Model_2_rec = recipe(LTA_cm2 ~ MonthNameGroupMedian + SampleYear + 
+  Height_cm + SpeciesGroupMedian + SiteNameGroupMedian + Diameter_cm, data = reef_info_train) 
+main_wf = workflow() %>%
+  add_model(Model_2_spec) %>%
+  add_recipe(Model_2_rec)
+Model_2 = main_wf %>%
+  fit(reef_info_train)
+```
+
+```{r}
+Model_2 %>% 
+  tidy() %>%
+  select(term, estimate, p.value) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+Model_2_results2 = main_wf %>%
+  fit_resamples(reef_folds)
+```
+
+
+***Model 3***
+
+```{r, echo = TRUE}
+#Model_3 - Multiple Linear Regressiobn with Polynomial Terms
+Model_3_spec = linear_reg() %>%
+  set_engine("lm")
+Model_3_rec = recipe(LTA_cm2 ~ MonthNameGroupMedian + SampleYear + 
+  Height_cm + SpeciesGroupMedian + SiteNameGroupMedian + Diameter_cm, data = reef_info_train) %>%
+  step_poly(Diameter_cm, degree = 2) %>%
+  step_poly(Height_cm, degree = 2) 
+main_wf = workflow() %>%
+  add_model(Model_3_spec) %>%
+  add_recipe(Model_3_rec)
+Model_3 = main_wf %>%
+  fit(reef_info_train)
+```
+
+```{r}
+Model_3 %>% 
+  tidy() %>%
+  select(term, estimate, p.value) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+Model_3_results2 = main_wf %>%
+  fit_resamples(reef_folds)
+```
+
+
+***Model 4***
+
+```{r, echo = TRUE}
+#Model 4 - LASSO Regression Model 
+Model_4_spec= linear_reg(penalty = tune(), mixture = 1) %>%
+  set_engine("glmnet")
+Model_4_rec = recipe(LTA_cm2 ~ MonthNameGroupMedian + SampleYear + 
+  Height_cm + SpeciesGroupMedian + SiteNameGroupMedian + Diameter_cm + OldMortality + RecentMortality + TissueIsolates + SiteCode + Habitat, data = reef_info_train) %>%
+  step_dummy(SpeciesGroupMedian) %>%
+  step_dummy(SiteNameGroupMedian) %>%
+  step_dummy(MonthNameGroupMedian) %>% 
+  step_dummy(SiteCode) %>%
+  step_dummy(Habitat) %>%
+  step_scale(all_predictors()) %>% 
+  step_poly(Height_cm, degree = 2) %>% 
+  step_poly(Diameter_cm, degree = 2)
+Model_4_wf = workflow() %>%
+  add_model(Model_4_spec) %>%
+  add_recipe(Model_4_rec)
+
+#Tune the Parameter 
+set.seed(123)
+lasso_results = Model_4_wf %>%
+  tune_grid(reef_folds, grid = data.frame(penalty = seq(from=188.75, to = 189.25, length.out = 20)))
+lasso_results %>%
+  autoplot()
+```
+
+```{r, include = FALSE}
+lasso_results %>%
+  show_best(n = 5) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+```{r, echo = TRUE}
+#Set lambda equal to 189.1
+best_params = tibble(penalty = 189.1)
+Model_4_wf_final = Model_4_wf %>%
+  finalize_workflow(best_params)
+Model_4_fit = Model_4_wf_final %>%
+  fit(reef_info_train)
+```
+
+```{r}
+Model_4_fit %>% 
+  tidy() %>%
+  select(term, estimate) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+Model_4_results2 = Model_4_wf_final %>%
+  fit_resamples(reef_folds)
+```
+
+
+***Model 5***
+
+```{r, echo = TRUE}
+#Model_5 - Multiple Linear with Polynomial and Interaction Terms
+Model_5_spec = linear_reg() %>%
+  set_engine("lm")
+Model_5_rec = recipe(LTA_cm2 ~ MonthNameGroupMedian + SampleYear + 
+  Height_cm + SpeciesGroupMedian + SiteNameGroupMedian + Diameter_cm, data = reef_info_train) %>%
+  step_poly(Diameter_cm, degree = 2) %>%
+  step_poly(Height_cm, degree = 2) %>%
+  step_dummy(SpeciesGroupMedian) %>% 
+  step_dummy(SiteNameGroupMedian) %>% 
+  step_interact(~ starts_with("SpeciesGroupMedian"):starts_with("SiteNameGroupMedian")) %>%
+  step_interact(~ starts_with("Diameter_cm"):starts_with("Height_cm"))
+main_wf = workflow() %>%
+  add_model(Model_5_spec) %>%
+  add_recipe(Model_5_rec)
+Model_5 = main_wf %>%
+  fit(reef_info_train)
+```
+
+```{r}
+Model_5 %>% 
+  tidy() %>%
+  select(term, estimate, p.value) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+Model_5_results2 = main_wf %>%
+  fit_resamples(reef_folds)
+```
+
+## Cross-Validation Error Analysis for All Models
+
+***Model 1's CV Error:***
+
+```{r}
+#For Model1
+#Cross Validation Error Analysis: 
+Model_1_results2 %>%
+  collect_metrics() %>%
+  select(.metric, mean, std_err) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+***Model 2's CV Error:***
+
+```{r}
+#For Model2
+#Cross Validation Error Analysis: 
+Model_2_results2 %>%
+  collect_metrics() %>%
+    select(.metric, mean, std_err) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+***Model 3's CV Error:***
+
+```{r}
+#For Model3
+#Cross Validation Error Analysis: 
+Model_3_results2 %>%
+  collect_metrics() %>%
+    select(.metric, mean, std_err) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+***Model 4's CV Error:***
+
+```{r}
+#For Model4
+#Cross Validation Error Analysis: 
+Model_4_results2 %>%
+  collect_metrics() %>%
+    select(.metric, mean, std_err) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+```
+
+***Model 5's CV Error:***
+
+```{r}
+#For Model5
+#Cross Validation Error Analysis: 
+Model_5_results2 %>%
+  collect_metrics() %>%
+    select(.metric, mean, std_err) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+## Test Error for Best Model
+
+***Model 5 test error:***
+
+```{r}
+#Test R Squared Model_5
+my_metrics = metric_set(rsq, rmse)
+
+Model_5 %>%
+    augment(reef_info_test) %>%
+    my_metrics(LTA_cm2, .pred) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("hover", "striped"))
+
+```
+
+## Model Interpretation and Inference
+
+***Model 1***
+
+-   The model is a multiple linear regression model using both numeric and categorical variables. Numerically, the model uses the year in which the sample was taken, the height of the stony coral, and its diameter. Categorically, the model utilizes the month in which the sample was taken, the coral's species, and the site at which it resides to predict the summed living tissue area. Some months were insignificant predictors, but some were. Species was a significant predictor for most, but not all species names. The name of the site was also significant for all sites but one. Height and diameter were exceptionally significant with p-values of approximately 0. The sample year, also, was significant.
+
+-   Using Cross-Validation with 10 folds, the model accounted for approximately **64.00%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,947.38** square centimeters of summed living tissue area.
+
+***Model 2***
+
+-   The model is a multiple linear regression model using both numeric and categorical variables which are grouped into categories to decrease the exceptionally large number of variables in Model 1. Numerically, the model uses the year in which the sample was taken, the height of the stony coral, and its diameter. Categorically, the model utilizes sample month, the coral's species, and the site at which it resides to predict the summed living tissue area. The months are grouped into categories of similar median living tissue areas. Additionally, species and site name are both grouped into categories in the same manner regarding median living tissue area alignment. All variables in this model are significant predictors.
+
+-   Using Cross-Validation with 10 folds, the model accounted for approximately **63.45%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,971.49** square centimeters of summed living tissue area. While greatly increasing interpretability, this model performs marginally less well than Model 1.
+
+***Model 3***
+
+-   The model is a polynomial regression model using both numeric and categorical variables which are still grouped into categories. Numerically, the model uses the year in which the sample was taken, the height of the stony coral, and its diameter. Categorically, the model utilizes sample month, the coral's species, and the site at which it resides to predict the summed living tissue area. The month, species, and site names are still grouped into categories of similar median living tissue areas. Diameter and height are second degree polynomial predictors. All variables in this model are significant predictors. Three out of the seven species categories are insignificant. One species category is significant, but in a way which barely meets significance standards. The other three species categories remain significant predictors. All other variables are significant predictors. The addition of the two second degree polynomial terms both have p-values of approximately 0.
+
+-   Using Cross-Validation with 10 folds, the model accounted for approximately **77.20%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,303.64** square centimeters of summed living tissue area. This model boasts both ease of interpretability as well as exceptionally increased accuracy.
+
+***Model 4***
+
+-   The model is a LASSO regression model using both numeric and categorical variables which are still grouped into categories. The LASSO regression technique weeds out models it deems insignificant, leaving only the best predictors. The model included the old mortality rate, tissue isolates, first and second degree predictors for the height of the stony coral, as well as first and second degree predictors for its diameter. All of these variables are numeric. The model deemed insignificant the year in which the sample was taken, the median tissue area of the particular species, the median tissue area among the site at which the sample was taken, the site's identification code for the sample, and the habitat. The lambda value was tuned to equal 189.1 which reflects the large size of tissue area for some coral.
+
+-   Using Cross-Validation with 10 folds, the model accounted for approximately **78.40%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,274.68** square centimeters of summed living tissue area. The model performs marginally less well than Model 3, making it less desirable due to its comparatively lower interpretability.
+
+***Model 5***
+
+-   The model is an exact replica of Model 3 with the addition of interaction terms between height and diameter as well as interaction terms between species and site. Many of the p-values on this model are insignificant, particularly regarding the interaction terms. Additionally, the model is not very interpretable.
+
+-   Using Cross-Validation with 10 folds, the model accounted for approximately **79.2%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,226** square centimeters of summed living tissue area. The model performs marginally better than all other models, but is far less interpretable.
+
+***Comparing and Contrasting the Models***
+
+-   Model 3 appears to best predict the summed living tissue area of stony coral species, balancing accuracy and interpretability. Model 1 and 2 are extraordinarily similar. The only significant difference between the two is that Model 2 is significantly more interpretable and all predictors are significant since some large categorical variable identifications are grouped together. Model 4 performs almost as well as Model 3, but not as well, making it less valuable due to its notable lack of interpretability inherent to the nature of LASSO regression models. Model 5 boasts the highest accuracy, but is unfortunately also characterized as least interpretable.
+
+## Conclusion
+
+-   Given that the main objective of this study is to predict summed living tissue area, the best model, undoubtedly, is ***Model 5*** using multiple linear regression with both polynomial and interaction terms. This model accounts for the most variation explained by predictors using both standard and cross-validation summary statistics. Using test data to calculate R-squared and RMSE values, this model accounted for approximately **82.58%** of the variation in summed living tissue area is explained by the model's predictors using the test group. RMSE is **2,276.26** square centimeters of summed living tissue area.
+
+-   It may be noted, however, that Model 3 does an exceptional job at creating a similarly accurate model which is extraordinarily interpretable and may facilitate the understanding of the way in which factors affect living tissue area. Using Model 3, we can describe how much each factor affects living tissue area in stony coral. Each year, living tissue area decreases on average by 30.57 square centimeters. The coral's diameter increases tissue area on average by 138,210.26 times the square of the diameter plus 315,625.01 times the diameter of the coral. Explanations such as these may be easily extrapolated from Model 3's regression line for all variables due to its interpretability.
+
+## References
+
+-   <https://www.arcgis.com/home/item.html?id=797abdd95d4146e1b7546d7df6a1ecf5>
